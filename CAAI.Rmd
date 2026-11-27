@@ -1,0 +1,1192 @@
+---
+title: "CAAI"
+output: html_document
+date: "2024-03-29"
+---
+Perform chromatin accessibility allelic imbalance (CAAI) analysis as in <<Variants in tubule epithelial regulatory elements mediate most heritable differences in human kidney function>>
+
+1. Extract the barcodes for each cluster.
+```{r}
+library(ArchR)
+projPacemaker11 <- loadArchRProject("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/Save-projPacemaker10/")
+# Double check the uamp.
+#pdf("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/Save-projPacemaker10/Res0.45.UMAP.pdf")
+#plotEmbedding(
+#    ArchRProj = projPacemaker11, 
+#    colorBy = "cellColData", 
+#    name = "HarmonyClustersRes0.45", 
+#    embedding = "UMAPHarmony"
+#)
+#dev.off()
+
+barcodes_cell_type <- as.data.frame(projPacemaker11@cellColData)
+barcodes_cell_type <- dplyr::select(barcodes_cell_type, Sample, HarmonyClustersRes0.45)
+write.table(barcodes_cell_type, "/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/barcodes_cell_type.txt", quote = F, sep = "\t")
+```
+
+2. Prepare the files for each cell type according to 10x instruction to filter bam files (https://kb.10xgenomics.com/hc/en-us/articles/360022448251-How-to-filter-the-BAM-file-produced-by-10x-pipelines-with-a-list-of-barcodes?auth_token=eyJhbGciOiJIUzI1NiJ9.eyJhY2NvdW50X2lkIjo2MTg0NTYsInVzZXJfaWQiOm51bGwsInRpY2tldF9pZCI6MjI5NzQzLCJkZWZsZWN0aW9uX2lkIjozNDg4NzUyNTcxNzM4OSwiYXJ0aWNsZXMiOls0NDA5ODc4NDU2MDc3LDM2MDAyMjQ0ODI1MSwzNjAwMDcwNjg2MTFdLCJ0b2tlbiI6bnVsbCwiZXhwIjoxNzQ0MjI0NjQxfQ.BC-W2g_0bTSK1e6wCOjHS0pBtjuJtzYC6tfEdlXP6j4&solved=0)
+
+```{r}
+barcodes_cell_type$anno = barcodes_cell_type$HarmonyClustersRes0.45
+barcodes_cell_type$anno[barcodes_cell_type$anno=="0" | barcodes_cell_type$anno=="5"] = "Transitional"
+barcodes_cell_type$anno[barcodes_cell_type$anno=="1" | barcodes_cell_type$anno=="4" | barcodes_cell_type$anno=="6"] = "SAN_Tail"
+barcodes_cell_type$anno[barcodes_cell_type$anno=="2"] = "SAN_Head"
+barcodes_cell_type$anno[barcodes_cell_type$anno=="3"] = "Sinus_Venosus"
+barcodes_cell_type$anno[barcodes_cell_type$anno=="7"] = "Non_myocyte"
+table(barcodes_cell_type$anno, barcodes_cell_type$HarmonyClustersRes0.45)
+
+cell_types <- unique(barcodes_cell_type$anno)
+for(i in cell_types){
+  tmp_cell_type <- dplyr::filter(barcodes_cell_type, anno == i)
+  tmp_cell_type$barcode = rownames(tmp_cell_type)
+  tmp_cell_type <- separate(tmp_cell_type, barcode, c("sample_id", "barcode_id"), sep = "#")
+  tmp_cell_type$barcode_id <- paste0("CB:Z:", tmp_cell_type$barcode_id)
+  r0 <- dplyr::filter(tmp_cell_type, Sample == "D34_r0_P")
+  r1 <- dplyr::filter(tmp_cell_type, Sample == "D34_r1_P")
+  r2 <- dplyr::filter(tmp_cell_type, Sample == "D34_r2_P")
+  write.table(r0$barcode_id, paste0("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/desired_barcodes/", "D34_r0_P_", i, ".txt"), row.names = F, col.names = F, quote = F)
+  write.table(r1$barcode_id, paste0("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/desired_barcodes/", "D34_r1_P_", i, ".txt"), row.names = F, col.names = F, quote = F)  
+  write.table(r2$barcode_id, paste0("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/desired_barcodes/", "D34_r2_P_", i, ".txt"), row.names = F, col.names = F, quote = F)  
+}
+```
+
+3. split the bam file according to cell types for each sample separately.
+```{bash}
+output_dir="/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/split_bam"
+BAM_FILE='/gau/isilon/int/xzhang/Pacemaker/scATAC-seq/SANCM/D34_r0_P/outs/possorted_bam.bam'
+# Save the header lines
+/gau/isilon/int/xzhang/software/samtools-1.20/samtools view -H $BAM_FILE > ${output_dir}/SAM_header
+
+cd /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/desired_barcodes/
+for file in $(ls D34_r0_P*.txt | cut -d \. -f 1 | uniq )
+do
+# Filter alignments using filter.txt. Use LC_ALL=C to set C locale instead of UTF-8
+/gau/isilon/int/xzhang/software/samtools-1.20/samtools view $BAM_FILE | LC_ALL=C grep -F -f ${file}\.txt > ${output_dir}/${file}_SAM_body
+
+# Combine header and body
+cat ${output_dir}/SAM_header ${output_dir}/${file}_SAM_body > ${output_dir}/${file}.sam
+
+# Convert filtered.sam to BAM format
+/gau/isilon/int/xzhang/software/samtools-1.20/samtools view -b ${output_dir}/${file}.sam > ${output_dir}/${file}.bam
+done
+```
+
+
+```{bash}
+output_dir="/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/split_bam"
+BAM_FILE='/gau/isilon/int/xzhang/Pacemaker/scATAC-seq/SANCM/D34_r1_P/outs/possorted_bam.bam'
+# Save the header lines
+/gau/isilon/int/xzhang/software/samtools-1.20/samtools view -H $BAM_FILE > ${output_dir}/SAM_header
+
+cd /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/desired_barcodes/
+for file in $(ls D34_r1_P*.txt | cut -d \. -f 1 | uniq )
+do
+# Filter alignments using filter.txt. Use LC_ALL=C to set C locale instead of UTF-8
+/gau/isilon/int/xzhang/software/samtools-1.20/samtools view $BAM_FILE | LC_ALL=C grep -F -f ${file}\.txt > ${output_dir}/${file}_SAM_body
+
+# Combine header and body
+cat ${output_dir}/SAM_header ${output_dir}/${file}_SAM_body > ${output_dir}/${file}\.sam
+
+# Convert filtered.sam to BAM format
+/gau/isilon/int/xzhang/software/samtools-1.20/samtools view -b ${output_dir}/${file}\.sam > ${output_dir}/${file}\.bam
+done
+```
+
+
+```{bash}
+output_dir="/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/split_bam"
+BAM_FILE='/gau/isilon/int/xzhang/Pacemaker/scATAC-seq/SANCM/D34_r2_P/outs/possorted_bam.bam'
+# Save the header lines
+/gau/isilon/int/xzhang/software/samtools-1.20/samtools view -H $BAM_FILE > ${output_dir}/SAM_header
+
+cd /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/desired_barcodes/
+for file in $(ls D34_r2_P*.txt | cut -d \. -f 1 | uniq )
+do
+# Filter alignments using filter.txt. Use LC_ALL=C to set C locale instead of UTF-8
+/gau/isilon/int/xzhang/software/samtools-1.20/samtools view $BAM_FILE | LC_ALL=C grep -F -f ${file}\.txt > ${output_dir}/${file}_SAM_body
+
+# Combine header and body
+cat ${output_dir}/SAM_header ${output_dir}/${file}_SAM_body > ${output_dir}/${file}\.sam
+
+# Convert filtered.sam to BAM format
+/gau/isilon/int/xzhang/software/samtools-1.20/samtools view -b ${output_dir}/${file}\.sam > ${output_dir}/${file}\.bam
+done
+```
+
+4. Combine the bam files for three replicates.
+```{bash}
+bam_dir="/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/split_bam"
+/gau/isilon/int/xzhang/software/samtools-1.20/samtools merge -u - ${bam_dir}/D34_r0_P_Non_myocyte.bam ${bam_dir}/D34_r1_P_Non_myocyte.bam ${bam_dir}/D34_r2_P_Non_myocyte.bam | /gau/isilon/int/xzhang/software/samtools-1.20/samtools sort -o Non_myocyte.bam
+
+
+/gau/isilon/int/xzhang/software/samtools-1.20/samtools merge -u - ${bam_dir}/D34_r0_P_SAN_Head.bam ${bam_dir}/D34_r1_P_SAN_Head.bam ${bam_dir}/D34_r2_P_SAN_Head.bam | /gau/isilon/int/xzhang/software/samtools-1.20/samtools sort -o SAN_Head.bam
+
+
+/gau/isilon/int/xzhang/software/samtools-1.20/samtools merge -u - ${bam_dir}/D34_r0_P_SAN_Tail.bam ${bam_dir}/D34_r1_P_SAN_Tail.bam ${bam_dir}/D34_r2_P_SAN_Tail.bam | /gau/isilon/int/xzhang/software/samtools-1.20/samtools sort -o SAN_Tail.bam
+
+
+/gau/isilon/int/xzhang/software/samtools-1.20/samtools merge -u - ${bam_dir}/D34_r0_P_Transitional.bam ${bam_dir}/D34_r1_P_Transitional.bam ${bam_dir}/D34_r2_P_Transitional.bam | /gau/isilon/int/xzhang/software/samtools-1.20/samtools sort -o Transitional.bam
+
+
+/gau/isilon/int/xzhang/software/samtools-1.20/samtools merge -u - ${bam_dir}/D34_r0_P_Sinus_Venosus.bam ${bam_dir}/D34_r1_P_Sinus_Venosus.bam ${bam_dir}/D34_r2_P_Sinus_Venosus.bam | /gau/isilon/int/xzhang/software/samtools-1.20/samtools sort -o Sinus_Venosus.bam
+```
+
+
+5. Call SNVs from whole genome sequencing data.
+```{bash}
+cd /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/WGS
+
+### mapping
+/gau/isilon/int/xzhang/software/bwa-0.7.17/bwa mem -t 8 -M -T 30 /gau/isilon/int/xzhang/Pacemaker/ISL1_ChIP_seq/refdata-cellranger-arc-GRCh38-2020-A-2.0.0/fasta/genome.fa \
+LT_iPSC_CKDN250004491-1A_22TG5HLT4_L5_1.fq.gz LT_iPSC_CKDN250004491-1A_22TG5HLT4_L5_2.fq.gz  > LT_iPSC.sam
+
+### Remove the reads with low mapping quality and convert to bam file.
+/gau/isilon/int/xzhang/software/samtools-1.20/samtools view -S -b -q 20 LT_iPSC.sam -o LT_iPSC.bam
+
+### Collate file.
+/gau/isilon/int/xzhang/software/samtools-1.20/samtools collate -o namecollate.LT_iPSC.bam LT_iPSC.bam
+
+### Add ms and MC tags for markdup to use later
+/gau/isilon/int/xzhang/software/samtools-1.20/samtools fixmate -m namecollate.LT_iPSC.bam fix.namecollate.LT_iPSC.bam
+
+### sort
+/gau/isilon/int/xzhang/software/samtools-1.20/samtools sort -o sort.fix.namecollate.LT_iPSC.bam fix.namecollate.LT_iPSC.bam
+#/gau/isilon/int/xzhang/software/samtools-1.20/samtools index sort.fix.namecollate.LT_iPSC.bam
+
+### remove duplicates.
+/gau/isilon/int/xzhang/software/samtools-1.20/samtools markdup -r sort.fix.namecollate.LT_iPSC.bam markdup.LT_iPSC.bam
+
+### index bam file.
+/gau/isilon/int/xzhang/software/samtools-1.20/samtools index markdup.LT_iPSC.bam
+
+### Call SNVs.
+/gau/isilon/int/xzhang/software/bcftools-1.21/bin/bcftools mpileup -Ou -f /gau/isilon/int/xzhang/Pacemaker/ISL1_ChIP_seq/refdata-cellranger-arc-GRCh38-2020-A-2.0.0/fasta/genome.fa markdup.LT_iPSC.bam | /gau/isilon/int/xzhang/software/bcftools-1.21/bin/bcftools call -mv -Ob -o LT_iPSC.bam.bcf
+
+## Convert to vcf file.
+/gau/isilon/int/xzhang/software/bcftools-1.21/bin/bcftools view LT_iPSC.bam.bcf -O v -o LT_iPSC.bam.vcf
+```
+
+
+#Call SNVs in the bam files to obtain genotypes.
+#Call SNVs for each replicate separatly.
+```{bash}
+#cd /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/Genotypes
+#/gau/isilon/int/xzhang/software/bcftools-1.21/bin/bcftools mpileup -Ou -f /gau/isilon/int/xzhang/Pacemaker/ISL1_ChIP_seq/refdata-cellranger-arc-GRCh38-2020-A-2.0.0/fasta/genome.fa /gau/isilon/int/xzhang/Pacemaker/scATAC-seq/SANCM/D34_r0_P/outs/possorted_bam.bam /gau/isilon/int/xzhang/Pacemaker/scATAC-seq/SANCM/D34_r1_P/outs/possorted_bam.bam /gau/isilon/int/xzhang/Pacemaker/scATAC-seq/SANCM/D34_r2_P/outs/possorted_bam.bam | /gau/isilon/int/xzhang/software/bcftools-1.21/bin/bcftools call -mv -Ob -o snATAC.bcf
+
+#/gau/isilon/int/xzhang/software/bcftools-1.21/bin/bcftools view snATAC.bcf -O v -o snATAC.vcf
+```
+
+#Below script also called SNVs for each replicate separately.
+```{bash}
+#cd /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/Genotypes
+#printf '@RG\tID:ga\tSM:hs\tLB:ga\tPL:ILLUMINA\n' > rg.txt
+
+#/gau/isilon/int/xzhang/software/samtools-1.20/samtools merge D34_r0r1r2.bam /gau/isilon/int/xzhang/Pacemaker/scATAC-seq/SANCM/D34_r0_P/outs/possorted_bam.bam /gau/isilon/int/xzhang/Pacemaker/scATAC-seq/SANCM/D34_r1_P/outs/possorted_bam.bam /gau/isilon/int/xzhang/Pacemaker/scATAC-seq/SANCM/D34_r2_P/outs/possorted_bam.bam
+
+#/gau/isilon/int/xzhang/software/bcftools-1.21/bin/bcftools mpileup -Ou -f /gau/isilon/int/xzhang/Pacemaker/ISL1_ChIP_seq/refdata-cellranger-arc-GRCh38-2020-A-2.0.0/fasta/genome.fa D34_r0r1r2.bam | /gau/isilon/int/xzhang/software/bcftools-1.21/bin/bcftools call -mv -Ob -o D34_r0r1r2.bcf
+
+#/gau/isilon/int/xzhang/software/bcftools-1.21/bin/bcftools view D34_r0r1r2.bcf -O v -o D34_r0r1r2.vcf
+```
+
+#Combine the three replicates and call SNVs together.
+```{bash}
+#cd /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/Genotypes
+## Combine the bam files for three replicates.
+#/gau/isilon/int/xzhang/software/samtools-1.20/samtools merge -r D34_r0r1r2_r.bam /gau/isilon/int/xzhang/Pacemaker/scATAC-seq/SANCM/D34_r0_P/outs/possorted_bam.bam /gau/isilon/int/xzhang/Pacemaker/scATAC-seq/SANCM/D34_r1_P/outs/possorted_bam.bam /gau/isilon/int/xzhang/Pacemaker/scATAC-seq/SANCM/D34_r2_P/outs/possorted_bam.bam
+
+## Remove the RG rows, otherwise bcftools will still call SNVs for each RG (replicate) seprately.
+#/gau/isilon/int/xzhang/software/samtools-1.20/samtools view -h D34_r0r1r2_r.bam | grep -v '^@RG' | /gau/isilon/int/xzhang/software/samtools-1.20/samtools view -b -o merged_no_RG.bam
+
+## Call SNVs using bcftools.
+#/gau/isilon/int/xzhang/software/bcftools-1.21/bin/bcftools mpileup -Ou -f /gau/isilon/int/xzhang/Pacemaker/ISL1_ChIP_seq/refdata-cellranger-arc-GRCh38-2020-A-2.0.0/fasta/genome.fa merged_no_RG.bam | /gau/isilon/int/xzhang/software/bcftools-1.21/bin/bcftools call -mv -Ob -o merged_no_RG.bcf
+
+## Convert to vcf file.
+#/gau/isilon/int/xzhang/software/bcftools-1.21/bin/bcftools view merged_no_RG.bcf -O v -o merged_no_RG.vcf
+```
+
+
+6. WASP to eliminate mapping bias from mapped allele-specific reads.
+```{bash}
+cd /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/Genotypes/
+#grep -v 'INDEL' merged_no_RG.vcf | /gau/isilon/int/xzhang/software/bcftools-1.21/bin/bcftools query -f '%CHROM\t%POS\t%REF\t%ALT\t [%AD]\n' > merged_no_RG.txt
+
+grep -v 'INDEL' /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/WGS/LT_iPSC.bam.vcf | /gau/isilon/int/xzhang/software/bcftools-1.21/bin/bcftools query -f '%CHROM\t%POS\t%REF\t%ALT\t [%AD]\n' > WGS_genotypes.txt
+
+### Extract the heterozygous SNVs for later use.
+grep -v 'INDEL' /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/WGS/LT_iPSC.bam.vcf | /gau/isilon/int/xzhang/software/bcftools-1.21/bin/bcftools query -f '%CHROM\t%POS\t%REF\t%ALT\t [%GT\t%AD]\n' > WGS_genotypes_With_GT.txt
+
+grep '0\/1' WGS_genotypes_With_GT.txt > Heterozygous_SNV.txt
+```
+
+```{r}
+library(dplyr)
+#vcf <- read.table("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/Genotypes/merged_no_RG.txt", sep = "\t")
+vcf <- read.table("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/Genotypes/WGS_genotypes.txt", sep = "\t")
+chrs <- paste0("chr", c(1:22, "X"))
+for(chr in chrs){
+ cur_chr <- filter(vcf, V1 == chr)
+ cur_chr <- select(cur_chr, 2:4)
+ write.table(cur_chr, paste0("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/output_snp_dir/", chr, ".snps.txt"), sep = " ", quote = F, row.names = F, col.names = F)
+}
+```
+
+```{bash}
+cd /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/output_snp_dir
+gzip *txt
+```
+
+```{python}
+python /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/WASP/find_intersecting_snps.py \
+          --is_paired_end \
+          --is_sorted \
+          --output_dir /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps \
+          --snp_dir /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/output_snp_dir \
+          /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/split_bam/SAN_Head.bam
+          
+python /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/WASP/find_intersecting_snps.py \
+          --is_paired_end \
+          --is_sorted \
+          --output_dir /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps \
+          --snp_dir /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/output_snp_dir \
+          /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/split_bam/SAN_Tail.bam
+          
+python /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/WASP/find_intersecting_snps.py \
+          --is_paired_end \
+          --is_sorted \
+          --output_dir /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps \
+          --snp_dir /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/output_snp_dir \
+          /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/split_bam/Transitional.bam
+          
+python /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/WASP/find_intersecting_snps.py \
+          --is_paired_end \
+          --is_sorted \
+          --output_dir /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps \
+          --snp_dir /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/output_snp_dir \
+          /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/split_bam/Sinus_Venosus.bam
+          
+python /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/WASP/find_intersecting_snps.py \
+          --is_paired_end \
+          --is_sorted \
+          --output_dir /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps \
+          --snp_dir /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/output_snp_dir \
+          /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/split_bam/Non_myocyte.bam
+```
+
+
+7. Remap the PREFIX.remap.fq.gz using the same bwa-mem commands used by cellranger atac https://github.com/10XGenomics/cellranger-atac/blob/5753003c286de55c193f02e1d66c847cb635aa60/tenkit/lib/python/tenkit/align.py#L5
+```{bash}
+cd /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps
+for i in $(ls *fq1.gz | cut -d \. -f 1 | uniq )
+do
+/gau/isilon/int/xzhang/software/bwa-0.7.17/bwa mem -t 8 -M /gau/isilon/int/xzhang/Pacemaker/ISL1_ChIP_seq/refdata-cellranger-arc-GRCh38-2020-A-2.0.0/fasta/genome.fa \
+${i}.remap.fq1.gz \
+${i}.remap.fq2.gz | /gau/isilon/int/xzhang/software/samtools-1.20/samtools view -bSh - > ${i}.Flip.bam
+
+/gau/isilon/int/xzhang/software/samtools-1.20/samtools sort \
+${i}.Flip.bam \
+-o ${i}.sort.Flip.bam
+
+/gau/isilon/int/xzhang/software/samtools-1.20/samtools index ${i}.sort.Flip.bam
+done
+```
+
+8. Use filter_remapped_reads.py to filter out reads where one or more of the allelic versions of the reads fail to map back to the same location as the original read and also use rmdup_pe.py to filter out duplicate reads. 
+```{bash}
+cd /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps
+for i in $(ls *fq1.gz | cut -d \. -f 1 | uniq )
+for in in Sinus_Venosus
+do
+python /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/WASP/filter_remapped_reads.py ${i}.to.remap.bam ${i}.sort.Flip.bam ${i}.filtered.bam
+
+/gau/isilon/int/xzhang/software/samtools-1.20/samtools sort \
+${i}.filtered.bam \
+-o ${i}.filtered.sort.bam
+
+/gau/isilon/int/xzhang/software/samtools-1.20/samtools index ${i}.filtered.sort.bam
+
+python /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/WASP/rmdup_pe.py ${i}.filtered.sort.bam ${i}.filtered.sort.rmdup.bam
+done
+
+for i in $(ls *fq1.gz | cut -d \. -f 1 | uniq )
+do
+/gau/isilon/int/xzhang/software/samtools-1.20/samtools sort \
+${i}.filtered.sort.rmdup.bam \
+-o ${i}.filtered.sort.rmdup.sort.bam
+done
+```
+
+9. Call SNVs using bcftools.
+```{bash}
+cd /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps
+for i in $(ls *fq1.gz | cut -d \. -f 1 | uniq )
+#for i in Non_myocyte
+do
+## Remove the RG rows, otherwise bcftools will still call SNVs for each RG (replicate) seprately.
+/gau/isilon/int/xzhang/software/samtools-1.20/samtools view -h ${i}.filtered.sort.rmdup.sort.bam | grep -v '^@RG' | /gau/isilon/int/xzhang/software/samtools-1.20/samtools view -b -o ${i}.filtered.sort.rmdup.sort.no.RG.bam
+
+/gau/isilon/int/xzhang/software/bcftools-1.21/bin/bcftools mpileup -Ou -f /gau/isilon/int/xzhang/Pacemaker/ISL1_ChIP_seq/refdata-cellranger-arc-GRCh38-2020-A-2.0.0/fasta/genome.fa ${i}.filtered.sort.rmdup.sort.no.RG.bam | /gau/isilon/int/xzhang/software/bcftools-1.21/bin/bcftools call -mv -Ob -o ${i}.bcf
+
+/gau/isilon/int/xzhang/software/bcftools-1.21/bin/bcftools view ${i}.bcf -O v -o ${i}.vcf
+
+### Extract the counts for each allele of the SNPs.
+#grep -v 'INDEL' ${i}.vcf | /gau/isilon/int/xzhang/software/bcftools-1.21/bin/bcftools query -f '%CHROM\t%POS\t%REF\t%ALT\t [%AD]\n' | awk '{gsub(/,/, "\t"); print}' > Allele_Count_${i}.vcf
+
+grep -v 'INDEL' ${i}.vcf | 
+/gau/isilon/int/xzhang/software/bcftools-1.21/bin/bcftools query -f '%CHROM\t%POS\t%REF\t%ALT\t [%AD]\n' | awk '!($4 ~ /,/) {print}' | awk '{gsub(/,/, "\t"); print}' > Allele_Count_${i}.vcf
+done
+```
+
+
+10. Only keep the SNVs in ATAC-seq peaks.
+```{bash}
+### create bed file.
+for file in $( ls Allele_Count* | cut -d \. -f 1 )
+do
+awk '{print $1"\t"$2"\t"$2"\t"$3"\t"$4"\t"$5"\t"$6}' ${file}.vcf > ${file}.bed
+done
+
+/gau/isilon/int/xzhang/software/bedtools intersect -a /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/Allele_Count_SAN_Head.bed -b /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/ChromKid/Narrow_Peaks/SAN_Head_peaks_no_header.bed -wa -wb > /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/In_Peaks_Allele_Count_SAN_Head.bed
+
+/gau/isilon/int/xzhang/software/bedtools intersect -a /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/Allele_Count_SAN_Tail.bed -b /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/ChromKid/Narrow_Peaks/SAN_Tail_peaks_no_header.bed -wa -wb > /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/In_Peaks_Allele_Count_SAN_Tail.bed
+
+/gau/isilon/int/xzhang/software/bedtools intersect -a /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/Allele_Count_Transitional.bed -b /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/ChromKid/Narrow_Peaks/SAN_Transitional_peaks_no_header.bed -wa -wb > /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/In_Peaks_Allele_Count_Transitional.bed
+
+/gau/isilon/int/xzhang/software/bedtools intersect -a /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/Allele_Count_Sinus_Venosus.bed -b /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/ChromKid/Narrow_Peaks/Sinus_Venosus_peaks_no_header.bed -wa -wb > /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/In_Peaks_Allele_Count_Sinus_Venosus.bed
+
+/gau/isilon/int/xzhang/software/bedtools intersect -a /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/Allele_Count_Non_myocyte.bed -b /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/ChromKid/Narrow_Peaks/Proepicardial_Visceral_Neurons_peaks_no_header.bed -wa -wb > /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/In_Peaks_Allele_Count_Non_myocyte.bed
+
+#### Output format:
+#Chr    Start      End Ref_Allele ALT_Allele Ref_Count ALT_Count   Peak_Chr  Peak_Start  Peak_End
+```
+
+11. Filter the SNPs with low depth (< 2 reads from either allele), only keep the heterozygous SNVs from WGS, and perform binomial test.
+```{r}
+library(dplyr)
+library(tidyr)
+het_snv <- read.table("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/Genotypes/Heterozygous_SNV.txt")
+het_snv$snp <- paste0(het_snv$V1, "_", het_snv$V2)
+for(cell.type in c("SAN_Head", "SAN_Tail", "Transitional", "Sinus_Venosus", "Non_myocyte")){
+  allele_count <- read.table(paste0("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/In_Peaks_Allele_Count_", cell.type, ".bed"), sep = "\t")
+  allele_count$snp <- paste0(allele_count$V1, "_", allele_count$V2)
+  allele_count <- filter(allele_count, snp %in% het_snv$snp)
+  allele_count <- dplyr::select(allele_count, 1:10)
+  allele_count <- dplyr::select(allele_count, 1,2,4:7)
+  names(allele_count) <- paste0("V",1:ncol(allele_count))
+  allele_count <- filter(allele_count, V5 > 1 & V6 > 1)
+  allele_count <- mutate(allele_count, ref_per = V5/(V5+V6))
+  allele_count <- mutate(allele_count, p_value = 1)
+  for(i in 1:nrow(allele_count)){
+    allele_count[i,8] = binom.test(allele_count[i,5], allele_count[i,5]+allele_count[i,6], 1/2)[['p.value']]
+  }
+  allele_count$FDR <- p.adjust(allele_count$p_value)
+  names(allele_count)[1:6] <- c("Chr", "Pos", "Ref_Allele", "ALT_Allele", "Ref_Count", "ALT_Count")
+
+  allele_count$Start = allele_count$Pos
+  allele_count$End = allele_count$Pos
+  allele_count <- dplyr::select(allele_count, Chr, Start, End, 3:9)
+  allele_count <- filter(allele_count, FDR < 2)
+  write.table(allele_count, paste0("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/All_Tested_CAAI_", cell.type, ".bed"), quote = F, sep = "\t", row.names = F, col.names = F)
+  allele_count <- filter(allele_count, FDR < 0.1)
+  write.table(allele_count, paste0("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/CAAI_", cell.type, ".bed"), quote = F, sep = "\t", row.names = F, col.names = F)
+}
+#length(allele_count$FDR[allele_count$FDR<0.05])
+#Chr    Start      End Ref_Allele ALT_Allele Ref_Count ALT_Count   ref_per      p_value          FDR
+
+
+###########################################################################
+###########################################################################
+##### Add the peaks for the above SNPs per Vasanth's request.
+for(cell.type in c("SAN_Head", "SAN_Tail", "Transitional", "Sinus_Venosus", "Non_myocyte")){
+  allele_count <- read.table(paste0("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/All_Tested_CAAI_", cell.type, ".bed"), sep = "\t")
+  allele_count$Pos <- paste0(allele_count$V1, "_", allele_count$V2)
+  
+  peaks <- read.table(paste0("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/In_Peaks_Allele_Count_", cell.type, ".bed"), sep = "\t")
+  peaks$Pos <- paste0(peaks$V1, "_", peaks$V2)
+  
+  allele_count_peaks <- left_join(allele_count, peaks, by = "Pos")
+  
+  allele_count_peaks <- select(allele_count_peaks, 1:9,19:21)
+  write.table(allele_count_peaks, paste0("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/All_Tested_CAAI_With_Peaks_", cell.type, ".bed"), quote = F, sep = "\t", row.names = F, col.names = F)
+  
+  print(cell.type)
+  allele_count_peaks <- select(allele_count_peaks, 10:12)
+  allele_count_peaks <- distinct(allele_count_peaks)
+  print(nrow(allele_count_peaks))
+}
+
+for(cell.type in c("SAN_Head", "SAN_Tail", "Transitional", "Sinus_Venosus", "Non_myocyte")){
+  allele_count <- read.table(paste0("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/CAAI_", cell.type, ".bed"), sep = "\t")
+  allele_count$Pos <- paste0(allele_count$V1, "_", allele_count$V2)
+  
+  peaks <- read.table(paste0("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/In_Peaks_Allele_Count_", cell.type, ".bed"), sep = "\t")
+  peaks$Pos <- paste0(peaks$V1, "_", peaks$V2)
+  
+  allele_count_peaks <- left_join(allele_count, peaks, by = "Pos")
+  
+  allele_count_peaks <- select(allele_count_peaks, 1:10,19:21)
+  write.table(allele_count_peaks, paste0("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/CAAI_With_Peaks_", cell.type, ".bed"), quote = F, sep = "\t", row.names = F, col.names = F)
+  
+  print(cell.type)
+  allele_count_peaks <- select(allele_count_peaks, 11:13)
+  allele_count_peaks <- distinct(allele_count_peaks)
+  print(nrow(allele_count_peaks))
+}
+```
+
+```{bash}
+cd /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/
+cat CAAI_With_Peaks_* > All_CAAI_With_Peaks.txt
+cut -f 11-13 All_CAAI_With_Peaks.txt > All_CAAI_With_Peaks_2.txt
+sort -k1,1 -k2,2n All_CAAI_With_Peaks_2.txt  | uniq > sorted_All_CAAI_With_Peaks_2.txt
+
+/gau/isilon/int/xzhang/software/bedtools merge -i sorted_All_CAAI_With_Peaks_2.txt > merged_sorted_All_CAAI_With_Peaks_2.txt
+```
+
+
+
+```{r}
+#### Check the allele count for CAAI in the WGS data.
+tail <- read.table("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/CAAI_SAN_Tail.bed")
+tail$snp <- paste0(tail$V1, "_", tail$V2)
+#wgs <- read.table("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/Genotypes/WGS_genotypes.txt", sep = "\t")
+#wgs <- separate(wgs, V5, into = c("Ref_Count", "Alt_Count"), sep = ",")
+#wgs$snp <- paste0(wgs$V1, "_", wgs$V2)
+tail_wgs <- left_join(tail, wgs, by = "snp")
+write.table(tail_wgs, paste0("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/CAAI_", "SAN_Tail_WGS", ".bed"), quote = F, sep = "\t", row.names = F, col.names = F)
+```
+
+
+```{r}
+#### check the overlap of CAAI between cell types.
+tail <- read.table("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/CAAI_SAN_Tail.bed")
+tail$snp <- paste0(tail$V1, "_", tail$V2)
+head <- read.table("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/CAAI_SAN_Head.bed")
+head$snp <- paste0(head$V1, "_", head$V2)
+trans <- read.table("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/CAAI_Transitional.bed")
+trans$snp <- paste0(trans$V1, "_", trans$V2)
+sinus <- read.table("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/CAAI_Sinus_Venosus.bed")
+sinus$snp <- paste0(sinus$V1, "_", sinus$V2)
+
+vecs <- list(head$snp, tail$snp, trans$snp, sinus$snp)
+names(vecs) <- c("SAN_Head", "SAN_Tail", "Transitional", "Sinus_Venosus")
+
+# Create a pairwise overlap matrix
+overlap_matrix <- matrix(0, nrow = 4, ncol = 4, dimnames = list(names(vecs), names(vecs)))
+
+# Fill the matrix
+for (i in 1:4) {
+  for (j in 1:4) {
+    overlap_matrix[i, j] <- length(intersect(vecs[[i]], vecs[[j]]))
+  }
+}
+
+overlap_matrix
+#              SAN_Head SAN_Tail Transitional Sinus_Venosus
+#SAN_Head           114       71           52            44
+#SAN_Tail            71      468          160            91
+#Transitional        52      160          265            57
+#Sinus_Venosus       44       91           57           175
+
+
+## Plot upset plot.
+library(ComplexHeatmap)
+library(paletteer)
+#library(UpSetR)
+m = make_comb_mat(vecs, mode = "intersect")
+pdf("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/CAAI_Upset_plot.pdf", height = 5, width = 8)
+UpSet(m, set_order = rev(c("SAN_Head", "Sinus_Venosus", "Transitional", "SAN_Tail")), top_annotation = HeatmapAnnotation(
+    "Intersection Size" = anno_barplot(
+      comb_size(m),
+      gp = gpar(fill = paletteer_d("ggthemes::Tableau_10")[1:4][comb_degree(m)]),
+      add_numbers = TRUE,
+      numbers_rot = 0,  # rotation angle of numbers (adjust as needed)
+      numbers_gp = gpar(fontsize = 10),  # font size of the numbers
+      axis_param = list(
+       side = "left",
+       labels_rot = 0,
+       at = seq(0, 600, by = 200),        # tick positions
+       labels = seq(0, 600, by = 200),
+       gp = gpar(fontsize = 10)  # ✅ bigger font size for tick labels
+     )
+    ),
+    height = unit(5, "cm")
+  ),
+  row_names_gp = gpar(fontsize = 10),
+  comb_order = rev(order(comb_size(m))), 
+  pt_size = unit(3, "mm"), 
+  lwd = 2, 
+  comb_col = paletteer_d("ggthemes::Tableau_10")[1:4][comb_degree(m)], 
+  height = unit(2.5, "cm"))
+#upset(fromList(vecs), sets = rev(c("SAN_Head", "Sinus_Venosus", "Transitional", "SAN_Tail")), sets.bar.color = "#56B4E9",  main.bar.color = "#56B4E9", point.size = 2.5, line.size = 1, mainbar.y.label = "# Overlapping CAAI", sets.x.label = "# CAAI", mb.ratio = c(0.65, 0.35), order.by = "freq")
+grid.text(
+  "# CAAI",
+  x = unit(0.05, "npc"),  # move closer/further from the heatmap (adjust as needed)
+  y = unit(0.65, "npc"),  # position vertically (adjust as needed)
+  rot = 90,               # rotate text vertically
+  gp = gpar(fontsize = 10)
+)
+dev.off()
+```
+
+
+13. Examine transcription factor motifs present at sites with CAAI
+
+### Prepare input fasta files for CAAI SNVs to run FIMO
+```{r}
+#library(Biostrings)
+#library(BSgenome.Hsapiens.UCSC.hg38)  # Load reference genome
+#genome <- BSgenome.Hsapiens.UCSC.hg38
+
+# SNP table
+sinus <- read.table("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/CAAI_SAN_Head.bed")
+sinus$snp <- paste0(sinus$V1, "_", sinus$V2)
+snps <- dplyr::select(sinus, 1,2, 4,5)
+names(snps) <- c("chr", "pos", "ref", "alt")
+
+# Extract the 10 bp upstream and downstream sequence of the snp.
+get_ref_alt_seqs <- function(chr, pos, ref_allele, alt_allele, flank = 10) {
+  start <- pos - flank
+  end <- pos + flank
+  seq <- getSeq(genome, names = chr, start = start, end = end)
+  seq_str <- as.character(seq)
+  
+  # Replace middle base (position = flank + 1)
+  ref_seq <- seq_str
+  substr(ref_seq, flank + 1, flank + 1) <- ref_allele
+  
+  alt_seq <- seq_str
+  substr(alt_seq, flank + 1, flank + 1) <- alt_allele
+  
+  return(c(ref_seq = ref_seq, alt_seq = alt_seq))
+}
+
+
+# Apply to all SNPs
+snp_seqs <- t(mapply(get_ref_alt_seqs, snps$chr, snps$pos, snps$ref, snps$alt))
+
+# Combine with original data
+result <- cbind(snps, snp_seqs)
+print(result)
+
+
+#### write to fasta format
+write_fasta <- function(seqs, ids, file) {
+  fasta_lines <- character()
+  for (i in seq_along(seqs)) {
+    fasta_lines <- c(fasta_lines, paste0(">", ids[i]), seqs[i])
+  }
+  writeLines(fasta_lines, con = file)
+}
+
+ref_ids <- paste0(result$chr, "_", result$pos, "_REF")
+alt_ids <- paste0(result$chr, "_", result$pos, "_ALT")
+
+write_fasta(result$ref_seq, ref_ids, "/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/FIMO/head_CAAI_ref.fasta")
+write_fasta(result$alt_seq, alt_ids, "/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/FIMO/head_CAAI_alt.fasta")
+
+#### Note that the first "_" in paste0(result$chr, "_", result$pos, "_ALT") is critical for parsing the results for FIMO. If it's :, it'll only include the chr name in the output.
+```
+
+
+### Prepare input fasta files for background SNVs (binomial test p-value > 0.1 and similar read depth with the CAAI sites) to run FIMO
+```{r}
+library(dplyr)
+# Negative SNP table
+neg_set <- read.table("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/All_Tested_CAAI_SAN_Head.bed")
+## filter for background SNVs.
+neg_set <- filter(neg_set, V9 > 0.1)
+neg_set$Total <- neg_set$V6 + neg_set$V7
+
+# Positive SNP table.
+pos_set <- read.table("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/CAAI_SAN_Head.bed")
+pos_set$Total <- pos_set$V6 + pos_set$V7
+
+# Step 2: Log-transform read counts
+pos_log_counts <- log(pos_set$Total)
+neg_log_counts <- log(neg_set$Total)
+
+# Step 3: Create bins using positive set log counts
+bins <- seq(min(pos_log_counts), max(pos_log_counts), length.out = 20 + 1)
+
+# Digitize into bins
+pos_binned <- cut(pos_log_counts, breaks = bins, labels = FALSE, include.lowest = TRUE)
+neg_binned <- cut(neg_log_counts, breaks = bins, labels = FALSE, include.lowest = TRUE)
+
+# Count instances per bin
+pos_bin_counts <- table(pos_binned)
+neg_bin_counts <- table(neg_binned)
+
+# Ensure all pos bins are present in neg bins
+missing_bins <- setdiff(names(pos_bin_counts), names(neg_bin_counts))
+stopifnot(length(missing_bins) == 0)
+
+# Determine max allowable negative multiplier
+neg_mult_per_bin <- floor(as.numeric(neg_bin_counts[names(pos_bin_counts)]) / as.numeric(pos_bin_counts))
+min_neg_mult <- min(neg_mult_per_bin)
+
+neg_mult <- 10
+
+stopifnot(min_neg_mult >= neg_mult)
+
+# Step 4: Sample negative set
+neg_set$bin <- neg_binned
+pos_set$bin <- pos_binned
+
+#set.seed(1)
+set.seed(200)
+neg_samples <- lapply(names(pos_bin_counts), function(bin) {
+  pos_bin_n <- sum(pos_set$bin == bin)
+  neg_bin_df <- neg_set %>% filter(bin == !!bin)
+  sampled <- neg_bin_df %>%
+    slice_sample(n = neg_mult * pos_bin_n)
+  return(sampled)
+})
+
+# Combine sampled negatives
+neg_set_final <- bind_rows(neg_samples)
+
+# check the distribution of the read counts.
+plot(density(neg_set_final$Total), 
+     main = "Density Plot of Total Read Counts (Negative Set)", 
+     xlab = "Total Read Count", 
+     ylab = "Density", 
+     col = "red", 
+     lwd = 2)
+
+# Add density plot for pos_set_final$Total to the same plot
+lines(density(pos_set$Total), 
+      col = "blue", 
+      lwd = 2)
+
+# Add a legend
+legend("topright", 
+       legend = c("Negative Set", "Positive Set"), 
+       col = c("red", "blue"), 
+       lwd = 2)
+
+
+## Format the neg set.
+neg_set_final$snp <- paste0(neg_set_final$V1, "_", neg_set_final$V2)
+snps <- dplyr::select(neg_set_final, 1,2, 4,5)
+names(snps) <- c("chr", "pos", "ref", "alt")
+
+# Extract the 10 bp upstream and downstream sequence of the snp.
+get_ref_alt_seqs <- function(chr, pos, ref_allele, alt_allele, flank = 10) {
+  start <- pos - flank
+  end <- pos + flank
+  seq <- getSeq(genome, names = chr, start = start, end = end)
+  seq_str <- as.character(seq)
+  
+  # Replace middle base (position = flank + 1)
+  ref_seq <- seq_str
+  substr(ref_seq, flank + 1, flank + 1) <- ref_allele
+  
+  alt_seq <- seq_str
+  substr(alt_seq, flank + 1, flank + 1) <- alt_allele
+  
+  return(c(ref_seq = ref_seq, alt_seq = alt_seq))
+}
+
+
+# Apply to all SNPs
+snp_seqs <- t(mapply(get_ref_alt_seqs, snps$chr, snps$pos, snps$ref, snps$alt))
+
+# Combine with original data
+result <- cbind(snps, snp_seqs)
+print(result)
+
+
+#### write to fasta format
+write_fasta <- function(seqs, ids, file) {
+  fasta_lines <- character()
+  for (i in seq_along(seqs)) {
+    fasta_lines <- c(fasta_lines, paste0(">", ids[i]), seqs[i])
+  }
+  writeLines(fasta_lines, con = file)
+}
+
+ref_ids <- paste0(result$chr, ":", result$pos, "_REF")
+alt_ids <- paste0(result$chr, ":", result$pos, "_ALT")
+
+write_fasta(result$ref_seq, ref_ids, "/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/FIMO/head_neg_ref.fasta")
+write_fasta(result$alt_seq, alt_ids, "/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/FIMO/head_neg_alt.fasta")
+```
+
+
+Run fimo
+### Installed memesuit using Docker per instruction here: https://hub.docker.com/r/memesuite/memesuite
+To run MEME Suite commands, open a terminal in the container in Mac's terminal
+```{bash}
+cd /Users/xzhang08@amgen.com
+docker run -v `pwd`:/home/meme -d memesuite/memesuite:latest
+```
+
+First, go to Docker Desktop and select the running container by clicking on its name. This should open a page with the tabs Logs, Inspect, Bind mounts, Exec, Files and Stats. Click on the Exec tab.
+```{bash}
+cd /home/meme/Desktop/software/FIMO/Pacemaker
+for file in $(ls *fasta | cut -d \. -f 1)
+do
+fimo --thresh 1 --text /home/meme/Desktop/software/FIMO/motif_databases/JASPAR/JASPAR2022_CORE_vertebrates_non-redundant_v2.meme /home/meme/Desktop/software/FIMO/Pacemaker/${file}.fasta > /home/meme/Desktop/software/FIMO/Pacemaker/${file}_fimo.txt
+done
+```
+### copy these result files back to isilon.
+
+Filter and check the difference between the ref and alt results.
+```{r}
+for(cell.type in c("sinus", "head", "tail", "transitional")){
+## For CAAI.
+ref <- read.table(paste0("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/FIMO/Neg_Sample_1/", cell.type, "_CAAI_ref_fimo.txt"), sep = "\t", header = T)
+
+alt <- read.table(paste0("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/FIMO/Neg_Sample_1/", cell.type, "_CAAI_alt_fimo.txt"), sep = "\t", header = T)
+
+diff <- data.frame(motif_id = ref$motif_id, motif_alt_id = ref$motif_alt_id, ref.p.value = ref$p.value, alt.p.value = alt$p.value, log10_p_value_ratio = log10(ref$p.value) - log10(alt$p.value))
+
+diff_filter <- filter(diff, ref.p.value < 0.001 | alt.p.value < 0.001)
+diff_filter <- filter(diff_filter, abs(log10_p_value_ratio) >=1)
+ 
+CAAI <- as.data.frame(table(diff_filter$motif_alt_id))
+
+## For background.
+neg_ref <- read.table(paste0("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/FIMO/Neg_Sample_1/", cell.type, "_neg_ref_fimo.txt"), sep = "\t", header = T)
+
+neg_alt <- read.table(paste0("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/FIMO/Neg_Sample_1/", cell.type, "_neg_alt_fimo.txt"), sep = "\t", header = T)
+
+neg_diff <- data.frame(motif_id = neg_ref$motif_id, motif_alt_id = neg_ref$motif_alt_id, ref.p.value = neg_ref$p.value, alt.p.value = neg_alt$p.value, log10_p_value_ratio = log10(neg_ref$p.value) - log10(neg_alt$p.value))
+
+neg_diff_filter <- filter(neg_diff, ref.p.value < 0.001 | alt.p.value < 0.001)
+neg_diff_filter <- filter(neg_diff_filter, abs(log10_p_value_ratio) >=1)
+
+neg <- as.data.frame(table(neg_diff_filter$motif_alt_id))
+
+## Fisher's exact test for enrichment.
+num_CAAI <- read.table(paste0("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/FIMO/Neg_Sample_1/", cell.type, "_CAAI_ref.fasta"))
+num_CAAI <- nrow(num_CAAI)/2
+num_neg <- read.table(paste0("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/FIMO/Neg_Sample_1/", cell.type, "_neg_ref.fasta"))
+num_neg <- nrow(num_neg)/2
+test_data <- left_join(CAAI, neg, by = "Var1")
+names(test_data) <- c("TF", "CAAI", "Background")
+test_data <- filter(test_data, !is.na(Background))
+test_data$CAAI_Total <- num_CAAI
+test_data$Background_Total <- num_neg
+p_value <- c()
+for(i in 1:nrow(test_data)){
+  tmp <- c(test_data[i,2], test_data[i,4] - test_data[i,2], test_data[i,3], test_data[i,5] - test_data[i,3])
+  dim(tmp) <- c(2,2)
+  p_value[i] <- fisher.test(tmp, alternative = "greater")[["p.value"]]
+}
+test_data$p_value <- p_value
+test_data$fdr <- p.adjust(p_value)
+test_data <- arrange(test_data, p_value)
+write.table(test_data, paste0("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/FIMO/Neg_Sample_1/", cell.type, "_enrichment.txt"), row.names = F, quote = F, sep = "\t")
+}
+
+
+#### For second time of randomly chosen background SNVs 
+for(cell.type in c("sinus", "head", "tail", "transitional")){
+## For CAAI.
+ref <- read.table(paste0("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/FIMO/Neg_Sample_2/", cell.type, "_CAAI_ref_fimo.txt"), sep = "\t", header = T)
+
+alt <- read.table(paste0("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/FIMO/Neg_Sample_2/", cell.type, "_CAAI_alt_fimo.txt"), sep = "\t", header = T)
+
+diff <- data.frame(motif_id = ref$motif_id, motif_alt_id = ref$motif_alt_id, ref.p.value = ref$p.value, alt.p.value = alt$p.value, log10_p_value_ratio = log10(ref$p.value) - log10(alt$p.value))
+
+diff_filter <- filter(diff, ref.p.value < 0.001 | alt.p.value < 0.001)
+diff_filter <- filter(diff_filter, abs(log10_p_value_ratio) >=1)
+ 
+CAAI <- as.data.frame(table(diff_filter$motif_alt_id))
+
+## For background.
+neg_ref <- read.table(paste0("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/FIMO/Neg_Sample_2/", cell.type, "_neg_ref_fimo.txt"), sep = "\t", header = T)
+
+neg_alt <- read.table(paste0("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/FIMO/Neg_Sample_2/", cell.type, "_neg_alt_fimo.txt"), sep = "\t", header = T)
+
+neg_diff <- data.frame(motif_id = neg_ref$motif_id, motif_alt_id = neg_ref$motif_alt_id, ref.p.value = neg_ref$p.value, alt.p.value = neg_alt$p.value, log10_p_value_ratio = log10(neg_ref$p.value) - log10(neg_alt$p.value))
+
+neg_diff_filter <- filter(neg_diff, ref.p.value < 0.001 | alt.p.value < 0.001)
+neg_diff_filter <- filter(neg_diff_filter, abs(log10_p_value_ratio) >=1)
+
+neg <- as.data.frame(table(neg_diff_filter$motif_alt_id))
+
+## Fisher's exact test for enrichment.
+num_CAAI <- read.table(paste0("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/FIMO/Neg_Sample_2/", cell.type, "_CAAI_ref.fasta"))
+num_CAAI <- nrow(num_CAAI)/2
+num_neg <- read.table(paste0("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/FIMO/Neg_Sample_2/", cell.type, "_neg_ref.fasta"))
+num_neg <- nrow(num_neg)/2
+test_data <- left_join(CAAI, neg, by = "Var1")
+names(test_data) <- c("TF", "CAAI", "Background")
+test_data <- filter(test_data, !is.na(Background))
+test_data$CAAI_Total <- num_CAAI
+test_data$Background_Total <- num_neg
+p_value <- c()
+for(i in 1:nrow(test_data)){
+  tmp <- c(test_data[i,2], test_data[i,4], test_data[i,3], test_data[i,5])
+  dim(tmp) <- c(2,2)
+  p_value[i] <- fisher.test(tmp, alternative = "greater")[["p.value"]]
+}
+test_data$p_value <- p_value
+test_data$fdr <- p.adjust(p_value)
+test_data <- arrange(test_data, p_value)
+write.table(test_data, paste0("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/FIMO/Neg_Sample_2/", cell.type, "_enrichment.txt"), row.names = F, quote = F, sep = "\t")
+}
+```
+
+
+14. Check if these CAAIs are SNPs associated with AFib, Resting Heart Rate, and Heart Rate Recovery.
+```{bash}
+### cp the GWAS files from EC2 to isilon.
+ssh cld-dapp-xzh22	
+cp /Data/iPSC_pacemaker/scATAC/GWAS/GWAS_AF/P_sorted_AF_GWAS_hg38_All_Genes.txt /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/GWAS
+
+cp /Data/iPSC_pacemaker/scATAC/GWAS/GWAS_HeartRate/P_sorted_GWAS_hg38_Genes_All.txt /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/GWAS
+mv /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/GWAS/P_sorted_GWAS_hg38_Genes_All.txt /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/GWAS/P_sorted_RHR_GWAS_hg38_Genes_All.txt
+
+cp /Data/iPSC_pacemaker/scATAC/GWAS/GWAS_HR_Recovery/GWAS_HR_Recovery_Genes.txt /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/GWAS/GWAS_HR_Recovery_Genes.txt
+
+### Add chr to the first column.
+awk '{print "chr"$0}' P_sorted_AF_GWAS_hg38_All_Genes.txt > AF.bed
+awk '{print "chr"$0}' P_sorted_RHR_GWAS_hg38_Genes_All.txt > RHR.bed
+awk '{print "chr"$0}' GWAS_HR_Recovery_Genes.txt > HR_Recovery.bed
+
+sort -k1,1 -k2,2n AF.bed > AF.sorted.bed
+sort -k1,1 -k2,2n RHR.bed > RHR.sorted.bed
+sort -k1,1 -k2,2n HR_Recovery.bed > HR_Recovery.sorted.bed
+
+### Filter the GWAS SNPs.
+cd /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/GWAS
+/gau/isilon/int/xzhang/software/bedtools intersect -a /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/CAAI_SAN_Head.bed -b AF.sorted.bed RHR.sorted.bed HR_Recovery.sorted.bed -wa -wb -sorted -filenames > /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/GWAS_CAAI_SAN_Head.bed
+
+/gau/isilon/int/xzhang/software/bedtools intersect -a /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/CAAI_SAN_Tail.bed -b AF.sorted.bed RHR.sorted.bed HR_Recovery.sorted.bed -wa -wb -sorted -filenames > /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/GWAS_CAAI_SAN_Tail.bed
+
+/gau/isilon/int/xzhang/software/bedtools intersect -a /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/CAAI_Transitional.bed -b AF.sorted.bed RHR.sorted.bed HR_Recovery.sorted.bed -wa -wb -sorted -filenames > /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/GWAS_CAAI_Transitional.bed
+
+/gau/isilon/int/xzhang/software/bedtools intersect -a /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/CAAI_Sinus_Venosus.bed -b AF.sorted.bed RHR.sorted.bed HR_Recovery.sorted.bed -wa -wb -sorted -filenames > /gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/GWAS_CAAI_Sinus_Venosus.bed
+```
+
+```{r}
+##### Only extract the heterozygous SNPs.
+#####for(cell.type in c("SAN_Head", "SAN_Tail", "Transitional", "Sinus_Venosus")){
+#####  tmp <- read.table(paste0("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/GWAS_In_Peaks_CAAI_", cell.type, ".bed"), sep = "\t")
+#####  tmp$snp = paste0(tmp$V1, "_", tmp$V2)
+#####  caai <- read.table(paste0("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/CAAI_", cell.type, ".bed"), sep = "\t")
+#####  caai$snp = paste0(caai$V1, "_", caai$V2)
+#####  tmp <- filter(tmp, snp %in% caai$snp)
+#####  write.table(tmp, paste0("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/Heterozygous_GWAS_In_Peaks_CAAI_", cell.type, ".bed"), sep = "\t", quote = F)
+#####}
+```
+
+
+15. Plot the enrichment of the disrupted binding motifs.
+```{r}
+library(dplyr)
+library(reshape2)
+library(ggplot2)
+tail <- read.table("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/FIMO/Neg_Sample_1/tail_enrichment.txt", sep = "\t", header = T)
+
+head <- read.table("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/FIMO/Neg_Sample_1/head_enrichment.txt", sep = "\t", header = T)
+
+trans <- read.table("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/FIMO/Neg_Sample_1/transitional_enrichment.txt", sep = "\t", header = T)
+
+sinus <- read.table("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/FIMO/Neg_Sample_1/sinus_enrichment.txt", sep = "\t", header = T)
+
+fdr_cutoff <- 0.05
+sig_tf <- unique(c(tail$TF[tail$fdr<fdr_cutoff], head$TF[head$fdr<fdr_cutoff], trans$TF[trans$fdr<fdr_cutoff], sinus$TF[sinus$fdr<fdr_cutoff]))
+
+tail_plot <- filter(tail, TF %in% sig_tf) %>% dplyr::select(TF, fdr)
+head_plot <- filter(head, TF %in% sig_tf) %>% dplyr::select(TF, fdr)
+trans_plot <- filter(trans, TF %in% sig_tf) %>% dplyr::select(TF, fdr)
+sinus_plot <- filter(sinus, TF %in% sig_tf) %>% dplyr::select(TF, fdr)
+
+enrich <- left_join(tail_plot, head_plot, by = "TF")
+
+enrich <- left_join(enrich, trans_plot, by = "TF")
+
+enrich <- left_join(enrich, sinus_plot, by = "TF")
+
+names(enrich)[2:5] <- c("SAN_Tail", "SAN_Head", "Transitional", "Sinus_Venosus")
+
+enrich$SAN_Head[is.na(enrich$SAN_Head)] = 1
+
+enrich_long <- melt(enrich)
+
+enrich_wide <- enrich
+mat <- as.matrix(enrich_wide %>% select(-TF))
+row.names(mat) <- enrich_wide$TF
+
+# Hierarchical clustering
+dist_mat <- dist(mat)  # distance matrix
+clust <- hclust(dist_mat)
+
+# Get TFs ordered by clustering
+ordered_TFs <- clust$labels[clust$order]
+
+enrich_long <- enrich_long %>%
+  mutate(TF = factor(TF, levels = ordered_TFs))
+
+ggplot(enrich_long, aes(variable, TF,
+                        size = -log10(value),
+                        color = -log10(value) > -log10(0.05))) +
+  geom_point() +
+  xlab("Cell Type") + 
+  theme_bw() +
+  #scale_size(range = c(1, 10)) +
+  scale_color_manual(values = c("TRUE" = "#B60A1C", "FALSE" = "black"), name = "FDR < 0.05") +
+  theme(axis.text.x  = element_text(angle = 30, vjust = 1, hjust = 1, colour = "black"),
+        axis.text.y  = element_text(colour = "black")
+        )
+  
+ggsave("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/FIMO/Neg_Sample_1/Enrichment_plot.pdf", width = 4, height = 6.5)
+```
+
+
+16. To examine the effect of motifs on chromatin accessibility direction, for each motif match predicted to be affected by a CAAI variant (using the parameters above), we determined the fraction of motif matches where the allele with the lower FIMO P value had higher chromatin accessibility.
+```{r}
+library(stringr)
+library(patchwork)
+library(ggplot2)
+#for(cell.type in c("sinus", "head", "tail", "transitional")){
+## For CAAI.
+cell.type = "tail"
+caai <- read.table("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/CAAI_SAN_Tail.bed")
+caai$snp <- paste0(caai$V1, "_", caai$V2)
+
+ref <- read.table(paste0("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/FIMO/", cell.type, "_CAAI_ref_fimo.txt"), sep = "\t", header = T)
+
+alt <- read.table(paste0("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/FIMO/", cell.type, "_CAAI_alt_fimo.txt"), sep = "\t", header = T)
+
+diff <- data.frame(motif_id = ref$motif_id, motif_alt_id = ref$motif_alt_id, ref.p.value = ref$p.value, alt.p.value = alt$p.value, log10_p_value_ratio = log10(ref$p.value) - log10(alt$p.value), snp = str_replace(ref$sequence_name, "_REF", ""))
+
+diff_filter <- filter(diff, ref.p.value < 0.001 | alt.p.value < 0.001)
+diff_filter <- filter(diff_filter, abs(log10_p_value_ratio) >=1)
+ 
+enrich <- read.table(paste0("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/FIMO/Neg_Sample_1/", cell.type, "_enrichment.txt"), sep = "\t", header = T)
+enrich <- filter(enrich, fdr < 0.05)
+
+diff_filter <- filter(diff_filter, motif_alt_id %in% enrich$TF)
+
+diff_filter_count <- left_join(diff_filter, caai, by = "snp")
+
+diff_filter_count <- mutate(diff_filter_count, better_match_allele = case_when(ref.p.value > alt.p.value ~ "Alt", ref.p.value < alt.p.value ~ "Ref"))
+diff_filter_count <- mutate(diff_filter_count, better_match_allele_freq = case_when(better_match_allele == "Ref" ~ V8, better_match_allele == "Alt" ~ 1-V8))
+
+write.table(diff_filter_count, paste0("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/FIMO/Neg_Sample_1/", cell.type, "_direction.txt"), quote = F, sep = "\t", row.names = F)
+
+
+df <- diff_filter_count %>% 
+  dplyr::select(motif_alt_id, better_match_allele_freq) %>% 
+  group_by(motif_alt_id) %>%
+  summarise(
+    total = n(),
+    count_above_0.5 = sum(better_match_allele_freq > 0.5),
+    fraction = count_above_0.5 / total
+  )
+
+df <- df %>%
+  rowwise() %>%
+  mutate(
+    binom_test_pvalue = if (fraction > 0.5) {
+      binom.test(count_above_0.5, total, alternative = "greater")$p.value
+    } else if (fraction < 0.5) {
+      binom.test(count_above_0.5, total, alternative = "less")$p.value
+    } else {
+      NA_real_
+    }
+  ) %>%
+  ungroup()
+
+df <- as.data.frame(df)
+
+df$fdr <- p.adjust(df$binom_test_pvalue)
+
+write.table(df, paste0("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/FIMO/Neg_Sample_1/", cell.type, "_fraction.txt"), quote = F, sep = "\t", row.names = F)
+
+enrich$TF <- factor(enrich$TF, levels = enrich$TF)
+enrich_plot <- ggplot(enrich, aes(TF, -log10(fdr))) +
+  geom_bar(stat = "identity", fill = "steelblue") +
+  theme_bw() +
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust = 1, color = "black", size = 12), axis.text.y = element_text(color = "black", size = 12), axis.title = element_text(size =13)) +
+  xlab("TF") +
+  ylab("Motif enrichment –log10(FDR)") +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.05)))
+
+df$motif_alt_id <- factor(df$motif_alt_id, levels = as.vector(enrich$TF))
+df_plot <- ggplot(df, aes(motif_alt_id, fraction)) +
+  geom_bar(stat = "identity", fill = "steelblue") +
+  theme_bw() +
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust = 1, color = "black", size = 12), axis.text.y = element_text(color = "black", size = 12), axis.title = element_text(size =13)) +
+  xlab("TF") +
+  ylab("Fraction of better match alleles\nwith increased accessibility") +
+  geom_hline(yintercept = 0.5, color = "darkred", linetype = "dashed", size = 0.6) +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.05)))
+
+enrich_plot / df_plot
+ggsave(paste0("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/FIMO/Neg_Sample_1/", cell.type, "_fraction_plot.pdf"), width = 8, height = 8)
+```
+
+
+```{r}
+library(stringr)
+library(patchwork)
+library(ggplot2)
+#for(cell.type in c("sinus", "head", "tail", "transitional")){
+## For CAAI.
+cell.type = "transitional"
+caai <- read.table("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/CAAI_Transitional.bed")
+caai$snp <- paste0(caai$V1, "_", caai$V2)
+
+ref <- read.table(paste0("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/FIMO/", cell.type, "_CAAI_ref_fimo.txt"), sep = "\t", header = T)
+
+alt <- read.table(paste0("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/FIMO/", cell.type, "_CAAI_alt_fimo.txt"), sep = "\t", header = T)
+
+diff <- data.frame(motif_id = ref$motif_id, motif_alt_id = ref$motif_alt_id, ref.p.value = ref$p.value, alt.p.value = alt$p.value, log10_p_value_ratio = log10(ref$p.value) - log10(alt$p.value), snp = str_replace(ref$sequence_name, "_REF", ""))
+
+diff_filter <- filter(diff, ref.p.value < 0.001 | alt.p.value < 0.001)
+diff_filter <- filter(diff_filter, abs(log10_p_value_ratio) >=1)
+ 
+enrich <- read.table(paste0("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/FIMO/Neg_Sample_1/", cell.type, "_enrichment.txt"), sep = "\t", header = T)
+enrich <- filter(enrich, fdr < 0.05)
+
+diff_filter <- filter(diff_filter, motif_alt_id %in% enrich$TF)
+
+diff_filter_count <- left_join(diff_filter, caai, by = "snp")
+
+diff_filter_count <- mutate(diff_filter_count, better_match_allele = case_when(ref.p.value > alt.p.value ~ "Alt", ref.p.value < alt.p.value ~ "Ref"))
+diff_filter_count <- mutate(diff_filter_count, better_match_allele_freq = case_when(better_match_allele == "Ref" ~ V8, better_match_allele == "Alt" ~ 1-V8))
+
+write.table(diff_filter_count, paste0("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/FIMO/Neg_Sample_1/", cell.type, "_direction.txt"), quote = F, sep = "\t", row.names = F)
+
+
+df <- diff_filter_count %>% 
+  dplyr::select(motif_alt_id, better_match_allele_freq) %>% 
+  group_by(motif_alt_id) %>%
+  summarise(
+    total = n(),
+    count_above_0.5 = sum(better_match_allele_freq > 0.5),
+    fraction = count_above_0.5 / total
+  )
+
+df <- df %>%
+  rowwise() %>%
+  mutate(
+    binom_test_pvalue = if (fraction > 0.5) {
+      binom.test(count_above_0.5, total, alternative = "greater")$p.value
+    } else if (fraction < 0.5) {
+      binom.test(count_above_0.5, total, alternative = "less")$p.value
+    } else {
+      NA_real_
+    }
+  ) %>%
+  ungroup()
+
+df <- as.data.frame(df)
+
+df$fdr <- p.adjust(df$binom_test_pvalue)
+
+write.table(df, paste0("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/FIMO/Neg_Sample_1/", cell.type, "_fraction.txt"), quote = F, sep = "\t", row.names = F)
+
+enrich$TF <- factor(enrich$TF, levels = enrich$TF)
+enrich_plot <- ggplot(enrich, aes(TF, -log10(fdr))) +
+  geom_bar(stat = "identity", fill = "steelblue") +
+  theme_bw() +
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust = 1, color = "black", size = 12), axis.text.y = element_text(color = "black", size = 12), axis.title = element_text(size =13)) +
+  xlab("TF") +
+  ylab("Motif enrichment –log10(FDR)") +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.05)))
+
+df$motif_alt_id <- factor(df$motif_alt_id, levels = as.vector(enrich$TF))
+df_plot <- ggplot(df, aes(motif_alt_id, fraction)) +
+  geom_bar(stat = "identity", fill = "steelblue") +
+  theme_bw() +
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust = 1, color = "black", size = 12), axis.text.y = element_text(color = "black", size = 12), axis.title = element_text(size =13)) +
+  xlab("TF") +
+  ylab("Fraction of better match alleles\nwith increased accessibility") +
+  geom_hline(yintercept = 0.5, color = "darkred", linetype = "dashed", size = 0.6) +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.05)))
+
+enrich_plot + df_plot
+ggsave(paste0("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/FIMO/Neg_Sample_1/", cell.type, "_fraction_plot.pdf"), width = 7, height = 4)
+```
+
+```{r}
+library(stringr)
+library(patchwork)
+library(ggplot2)
+#for(cell.type in c("sinus", "head", "tail", "transitional")){
+## For CAAI.
+cell.type = "sinus"
+caai <- read.table("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/CAAI_Sinus_Venosus.bed")
+caai$snp <- paste0(caai$V1, "_", caai$V2)
+
+ref <- read.table(paste0("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/FIMO/", cell.type, "_CAAI_ref_fimo.txt"), sep = "\t", header = T)
+
+alt <- read.table(paste0("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/FIMO/", cell.type, "_CAAI_alt_fimo.txt"), sep = "\t", header = T)
+
+diff <- data.frame(motif_id = ref$motif_id, motif_alt_id = ref$motif_alt_id, ref.p.value = ref$p.value, alt.p.value = alt$p.value, log10_p_value_ratio = log10(ref$p.value) - log10(alt$p.value), snp = str_replace(ref$sequence_name, "_REF", ""))
+
+diff_filter <- filter(diff, ref.p.value < 0.001 | alt.p.value < 0.001)
+diff_filter <- filter(diff_filter, abs(log10_p_value_ratio) >=1)
+ 
+enrich <- read.table(paste0("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/FIMO/Neg_Sample_1/", cell.type, "_enrichment.txt"), sep = "\t", header = T)
+enrich <- filter(enrich, fdr < 0.05)
+
+diff_filter <- filter(diff_filter, motif_alt_id %in% enrich$TF)
+
+diff_filter_count <- left_join(diff_filter, caai, by = "snp")
+
+diff_filter_count <- mutate(diff_filter_count, better_match_allele = case_when(ref.p.value > alt.p.value ~ "Alt", ref.p.value < alt.p.value ~ "Ref"))
+diff_filter_count <- mutate(diff_filter_count, better_match_allele_freq = case_when(better_match_allele == "Ref" ~ V8, better_match_allele == "Alt" ~ 1-V8))
+
+write.table(diff_filter_count, paste0("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/FIMO/Neg_Sample_1/", cell.type, "_direction.txt"), quote = F, sep = "\t", row.names = F)
+
+
+df <- diff_filter_count %>% 
+  dplyr::select(motif_alt_id, better_match_allele_freq) %>% 
+  group_by(motif_alt_id) %>%
+  summarise(
+    total = n(),
+    count_above_0.5 = sum(better_match_allele_freq > 0.5),
+    fraction = count_above_0.5 / total
+  )
+
+df <- df %>%
+  rowwise() %>%
+  mutate(
+    binom_test_pvalue = if (fraction > 0.5) {
+      binom.test(count_above_0.5, total, alternative = "greater")$p.value
+    } else if (fraction < 0.5) {
+      binom.test(count_above_0.5, total, alternative = "less")$p.value
+    } else {
+      NA_real_
+    }
+  ) %>%
+  ungroup()
+
+df <- as.data.frame(df)
+
+df$fdr <- p.adjust(df$binom_test_pvalue)
+
+write.table(df, paste0("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/FIMO/Neg_Sample_1/", cell.type, "_fraction.txt"), quote = F, sep = "\t", row.names = F)
+
+enrich$TF <- factor(enrich$TF, levels = enrich$TF)
+enrich_plot <- ggplot(enrich, aes(TF, -log10(fdr))) +
+  geom_bar(stat = "identity", fill = "steelblue") +
+  theme_bw() +
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust = 1, color = "black", size = 12), axis.text.y = element_text(color = "black", size = 12), axis.title = element_text(size =13)) +
+  xlab("TF") +
+  ylab("Motif enrichment –log10(FDR)") +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.05)))
+
+df$motif_alt_id <- factor(df$motif_alt_id, levels = as.vector(enrich$TF))
+df_plot <- ggplot(df, aes(motif_alt_id, fraction)) +
+  geom_bar(stat = "identity", fill = "steelblue") +
+  theme_bw() +
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust = 1, color = "black", size = 12), axis.text.y = element_text(color = "black", size = 12), axis.title = element_text(size =13)) +
+  xlab("TF") +
+  ylab("Fraction of better match alleles\nwith increased accessibility") +
+  geom_hline(yintercept = 0.5, color = "darkred", linetype = "dashed", size = 0.6) +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.05)))
+
+enrich_plot + df_plot
+ggsave(paste0("/gau/isilon/int/xzhang/Pacemaker/Revison/Figure_4/CAAI/find_intersecting_snps/FIMO/Neg_Sample_1/", cell.type, "_fraction_plot.pdf"), width = 10, height = 4)
+```
+
+
